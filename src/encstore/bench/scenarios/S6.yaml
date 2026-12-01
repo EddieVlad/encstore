@@ -1,0 +1,11 @@
+id: S6
+fault: partition_1_then_2_nodes
+expected: "Behaves like crash from coordinator view; node later returns"
+repetitions_local: 10
+repetitions_aws: 5
+phases:
+  warmup_s: 60
+  steady_s: 120
+  observation_s: 180
+  repair_timeout_s: 600
+seed: 42

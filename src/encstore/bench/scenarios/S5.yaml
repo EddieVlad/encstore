@@ -1,0 +1,11 @@
+id: S5
+fault: slow_node_100ms_then_300ms
+expected: "Tail-latency impact per strategy"
+repetitions_local: 10
+repetitions_aws: 5
+phases:
+  warmup_s: 60
+  steady_s: 120
+  observation_s: 180
+  repair_timeout_s: 600
+seed: 42

@@ -1,0 +1,11 @@
+.env
+*.pem
+terraform.tfvars
+.terraform/
+*.tfstate*
+__pycache__/
+.venv*/
+*.db
+results/raw/*
+!results/raw/.gitkeep
+node-data/

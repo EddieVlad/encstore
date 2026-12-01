@@ -1,0 +1,8 @@
+# VERIFY against current AWS pricing before using in the report.
+# Replace every null with a verified number, the source URL, and the date retrieved.
+# Never invent prices.
+retrieved_on: null
+source_url: null
+storage_usd_per_gb_month: null
+instance_usd_per_hour: null
+cross_az_transfer_usd_per_gb: null

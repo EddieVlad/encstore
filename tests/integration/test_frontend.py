@@ -1,0 +1,23 @@
+from fastapi.testclient import TestClient
+
+from encstore.coordinator.main import create_app
+from encstore.coordinator.pool import FakeNodePool
+
+
+def test_frontend_is_served(tmp_path):
+    app = create_app(f"sqlite:///{tmp_path}/test.db", pool=FakeNodePool())
+    client = TestClient(app)
+
+    root = client.get("/", follow_redirects=False)
+    assert root.status_code == 307
+    assert root.headers["location"] == "/ui/"
+
+    page = client.get("/ui/")
+    assert page.status_code == 200
+    assert "EncStore" in page.text
+    assert "Encrypt and upload" in page.text
+
+    script = client.get("/ui/app.js")
+    assert script.status_code == 200
+    assert "deriveKeys" in script.text
+    assert "encstore/search/v1" in script.text

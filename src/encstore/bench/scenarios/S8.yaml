@@ -1,0 +1,11 @@
+id: S8
+fault: node_lost_empty_replacement
+expected: "Full repair traffic and time"
+repetitions_local: 10
+repetitions_aws: 5
+phases:
+  warmup_s: 60
+  steady_s: 120
+  observation_s: 180
+  repair_timeout_s: 600
+seed: 42

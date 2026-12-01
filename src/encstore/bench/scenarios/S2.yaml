@@ -1,0 +1,11 @@
+id: S2
+fault: crash_2_nodes
+expected: "Reads continue; writes fail for new objects (quorum lost)"
+repetitions_local: 10
+repetitions_aws: 5
+phases:
+  warmup_s: 60
+  steady_s: 120
+  observation_s: 180
+  repair_timeout_s: 600
+seed: 42

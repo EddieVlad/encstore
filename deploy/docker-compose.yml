@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: encstore
+      POSTGRES_USER: encstore
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-encstore-local-only}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U encstore"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  coordinator:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.coordinator
+    environment:
+      DATABASE_URL: postgresql+psycopg://encstore:${POSTGRES_PASSWORD:-encstore-local-only}@postgres:5432/encstore
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  node1: &node
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.node
+    environment:
+      NODE_ID: n1
+      NODE_ZONE: z1
+      NODE_DATA_DIR: /data
+    volumes:
+      - node1data:/data
+    cap_add: ["NET_ADMIN"]  # enables tc netem latency injection in bench scenarios
+
+  node2:
+    <<: *node
+    environment: {NODE_ID: n2, NODE_ZONE: z1, NODE_DATA_DIR: /data}
+    volumes: [node2data:/data]
+
+  node3:
+    <<: *node
+    environment: {NODE_ID: n3, NODE_ZONE: z2, NODE_DATA_DIR: /data}
+    volumes: [node3data:/data]
+
+  node4:
+    <<: *node
+    environment: {NODE_ID: n4, NODE_ZONE: z2, NODE_DATA_DIR: /data}
+    volumes: [node4data:/data]
+
+  node5:
+    <<: *node
+    environment: {NODE_ID: n5, NODE_ZONE: z3, NODE_DATA_DIR: /data}
+    volumes: [node5data:/data]
+
+volumes:
+  pgdata:
+  node1data:
+  node2data:
+  node3data:
+  node4data:
+  node5data:

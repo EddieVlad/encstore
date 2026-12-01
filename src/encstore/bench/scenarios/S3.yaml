@@ -1,0 +1,11 @@
+id: S3
+fault: crash_3_nodes
+expected: "Reads fail for some objects (beyond tolerance)"
+repetitions_local: 10
+repetitions_aws: 5
+phases:
+  warmup_s: 60
+  steady_s: 120
+  observation_s: 180
+  repair_timeout_s: 600
+seed: 42

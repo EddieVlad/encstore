@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EncStore</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Client-side encrypted cloud storage</p>
+        <h1>EncStore</h1>
+        <p>Upload encrypted files, search by keyword, and download them again. Encryption happens in your browser before upload.</p>
+      </div>
+      <div class="status" id="systemStatus">Checking system...</div>
+    </header>
+
+    <section class="grid">
+      <div class="card">
+        <h2>Account</h2>
+        <label>User ID <input id="userId" autocomplete="username" placeholder="alice"></label>
+        <label>Password <input id="password" type="password" autocomplete="current-password" placeholder="Choose a strong password"></label>
+        <div class="row">
+          <button id="registerBtn">Register</button>
+          <button id="loginBtn" class="primary">Login</button>
+        </div>
+        <p class="hint" id="authStatus">Not logged in.</p>
+      </div>
+
+      <div class="card">
+        <h2>Upload file</h2>
+        <label>File <input id="fileInput" type="file"></label>
+        <label>Storage mode
+          <select id="modeSelect">
+            <option value="replication">Replication: 3 full copies</option>
+            <option value="erasure">Erasure coding: 5 pieces, any 3 rebuild</option>
+          </select>
+        </label>
+        <button id="uploadBtn" class="primary">Encrypt and upload</button>
+        <p class="hint">Text files are keyword-indexed from their contents. Other files are indexed from the file name.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Search and files</h2>
+      <div class="row searchRow">
+        <input id="searchInput" placeholder="One keyword, e.g. cloud">
+        <button id="searchBtn">Search</button>
+        <button id="listBtn">List my files</button>
+      </div>
+      <div id="results" class="results"></div>
+    </section>
+
+    <section class="card">
+      <h2>Message</h2>
+      <pre id="message">Ready.</pre>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

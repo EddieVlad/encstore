@@ -1,0 +1,5 @@
+# Copy to terraform.tfvars and fill in. Never commit terraform.tfvars.
+region       = "ca-central-1"        # confirm region with supervisor / university agreement
+my_ip_cidr   = "203.0.113.10/32"     # YOUR public IP /32
+key_name     = "encstore-key"        # existing EC2 key pair name in that region
+git_repo_url = "https://github.com/YOU/encstore.git"

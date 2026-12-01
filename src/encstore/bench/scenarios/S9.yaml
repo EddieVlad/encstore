@@ -1,0 +1,11 @@
+id: S9
+fault: add_6th_node_then_remove_one
+expected: "Fraction of data moved vs 1/(N+1)"
+repetitions_local: 10
+repetitions_aws: 5
+phases:
+  warmup_s: 60
+  steady_s: 120
+  observation_s: 180
+  repair_timeout_s: 600
+seed: 42
