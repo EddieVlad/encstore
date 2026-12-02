@@ -50,6 +50,18 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.primary:hover { background: var(--accent-dark); }
 button:disabled { opacity: .55; cursor: not-allowed; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.uploadProgress { border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin: 14px 0; background: rgba(100,116,139,.08); }
+.uploadProgressHeader { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.uploadProgressHeader span { color: var(--muted); }
+.nodeGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.nodeChip { display: flex; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--card); }
+.nodeChip small { display: block; color: var(--muted); margin-top: 2px; }
+.nodeDot { width: 14px; height: 14px; border-radius: 999px; background: #94a3b8; flex: 0 0 auto; }
+.nodeChip.ok .nodeDot, .nodeChip.stored .nodeDot { background: #16a34a; box-shadow: 0 0 0 4px rgba(22,163,74,.16); }
+.nodeChip.uploading .nodeDot { background: #f59e0b; animation: pulse 1s infinite alternate; }
+.nodeChip.missing .nodeDot, .nodeChip.failed .nodeDot { background: #dc2626; box-shadow: 0 0 0 4px rgba(220,38,38,.14); }
+.nodeChip.not-used { opacity: .62; }
+@keyframes pulse { from { transform: scale(.82); opacity: .65; } to { transform: scale(1.12); opacity: 1; } }
 .searchRow input { flex: 1 1 260px; margin-top: 0; }
 .hint { color: var(--muted); line-height: 1.45; }
 .results { display: grid; gap: 10px; margin-top: 14px; }

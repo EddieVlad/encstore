@@ -58,6 +58,7 @@ def create_app(database_url: str | None = None, pool=None) -> FastAPI:
     db = DB(database_url or settings.database_url)
     node_pool = pool or HttpNodePool(settings.node_timeout_s)
     sessions: dict[str, str] = {}
+    upload_progress: dict[str, dict] = {}
     app = FastAPI(title="encstore-coordinator")
     app.state.db, app.state.pool = db, node_pool
 
@@ -75,6 +76,41 @@ def create_app(database_url: str | None = None, pool=None) -> FastAPI:
         if not user_id:
             raise HTTPException(401, "invalid session")
         return user_id
+
+    def unit_label(mode: str, unit_idx: int) -> str:
+        return f"Piece {unit_idx + 1}" if mode == "erasure" else f"Copy {unit_idx + 1}"
+
+    def placement_payload(placement, mode: str, nodes: dict[str, NodeInfo]) -> dict:
+        node = nodes.get(placement.node_id)
+        return {
+            "unit_idx": placement.unit_idx,
+            "unit_label": unit_label(mode, placement.unit_idx),
+            "node_id": placement.node_id,
+            "zone": node.zone if node else "unknown",
+            "node_status": node.status if node else "unknown",
+            "status": placement.status,
+            "stored": placement.status == "ok",
+        }
+
+    def final_progress_payload(file_id: str, owner_id: str) -> dict:
+        f = db.get_file(file_id)
+        if not f or f["owner_id"] != owner_id:
+            raise HTTPException(404, "file not found")
+        nodes = nodes_by_id(db)
+        placements = [placement_payload(p, f["mode"], nodes) for p in db.get_placements(file_id)]
+        placements.sort(key=lambda p: p["unit_idx"])
+        strategy = strategy_for(f["mode"], f["params"])
+        return {
+            "owner_id": owner_id,
+            "file_id": file_id,
+            "mode": f["mode"],
+            "state": f["state"],
+            "acks": sum(1 for p in placements if p["stored"]),
+            "required_units": len(placements),
+            "write_quorum": strategy.write_quorum(),
+            "targets": placements,
+            "placements": placements,
+        }
 
     @app.post("/v1/auth/register")
     async def register(body: RegisterIn):
@@ -115,11 +151,51 @@ def create_app(database_url: str | None = None, pool=None) -> FastAPI:
         ring = HashRing(list(nodes.values()))
         count = strategy.min_units_for_read() + (params.get("m", 0) if mode == "erasure" else 0) if mode == "erasure" else params["r"]
         targets = ring.select(body.file_id, count)
+        upload_progress[body.file_id] = {
+            "owner_id": user_id,
+            "file_id": body.file_id,
+            "mode": mode,
+            "state": "uploading",
+            "acks": 0,
+            "required_units": len(targets),
+            "write_quorum": strategy.write_quorum(),
+            "targets": [
+                {
+                    "unit_idx": i,
+                    "unit_label": unit_label(mode, i),
+                    "node_id": node.node_id,
+                    "zone": node.zone,
+                    "node_status": node.status,
+                    "status": "uploading",
+                    "stored": False,
+                }
+                for i, node in enumerate(targets)
+            ],
+            "placements": [],
+        }
+
+        def record_progress(placement) -> None:
+            entry = upload_progress.get(body.file_id)
+            if not entry:
+                return
+            payload = placement_payload(placement, mode, nodes)
+            entry["placements"] = [p for p in entry["placements"] if p["unit_idx"] != placement.unit_idx] + [payload]
+            entry["placements"].sort(key=lambda p: p["unit_idx"])
+            entry["acks"] = sum(1 for p in entry["placements"] if p["stored"])
+            for target in entry["targets"]:
+                if target["unit_idx"] == placement.unit_idx:
+                    target["status"] = placement.status
+                    target["stored"] = placement.status == "ok"
+
         if len(targets) < strategy.write_quorum():
+            upload_progress[body.file_id]["state"] = "failed"
+            upload_progress[body.file_id]["error"] = "not enough up nodes"
             raise HTTPException(503, "not enough up nodes")
         try:
-            result = await strategy.write(body.file_id, blob, targets, node_pool)
+            result = await strategy.write(body.file_id, blob, targets, node_pool, progress=record_progress)
         except RuntimeError as exc:
+            upload_progress[body.file_id]["state"] = "failed"
+            upload_progress[body.file_id]["error"] = str(exc)
             raise HTTPException(503, str(exc)) from exc
         db.create_file(
             file_id=body.file_id, owner_id=user_id,
@@ -128,7 +204,20 @@ def create_app(database_url: str | None = None, pool=None) -> FastAPI:
         )
         db.save_placements(result.placements)
         db.add_index(user_id, body.tokens, body.file_id)
-        return {"file_id": body.file_id, "mode": mode, "acks": result.acks, "state": result.state}
+        final = final_progress_payload(body.file_id, user_id)
+        upload_progress[body.file_id] = final
+        return final
+
+    @app.get("/v1/uploads/{file_id}/progress")
+    async def get_upload_progress(file_id: str, user_id: str = Depends(current_user)):
+        entry = upload_progress.get(file_id)
+        if entry and entry.get("owner_id") == user_id:
+            return entry
+        return final_progress_payload(file_id, user_id)
+
+    @app.get("/v1/files/{file_id}/placements")
+    async def get_file_placements(file_id: str, user_id: str = Depends(current_user)):
+        return final_progress_payload(file_id, user_id)
 
     @app.get("/v1/files/{file_id}")
     async def download(file_id: str, user_id: str = Depends(current_user)):

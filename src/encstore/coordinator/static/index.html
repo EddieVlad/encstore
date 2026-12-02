@@ -39,6 +39,13 @@
           </select>
         </label>
         <button id="uploadBtn" class="primary">Encrypt and upload</button>
+        <div class="uploadProgress" id="uploadProgress">
+          <div class="uploadProgressHeader">
+            <strong>Storage node upload</strong>
+            <span id="uploadSummary">Choose a file to see node indicators.</span>
+          </div>
+          <div class="nodeGrid" id="nodeGrid"></div>
+        </div>
         <p class="hint">Text files are keyword-indexed from their contents. Other files are indexed from the file name.</p>
       </div>
     </section>

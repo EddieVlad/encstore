@@ -16,8 +16,12 @@ def test_frontend_is_served(tmp_path):
     assert page.status_code == 200
     assert "EncStore" in page.text
     assert "Encrypt and upload" in page.text
+    assert "Storage node upload" in page.text
 
     script = client.get("/ui/app.js")
     assert script.status_code == 200
     assert "deriveKeys" in script.text
     assert "encstore/search/v1" in script.text
+    assert "renderUploadProgress" in script.text
+    assert "/progress" in script.text
+    assert "Uploaded to all required nodes" in script.text

@@ -57,6 +57,30 @@ def test_encrypted_roundtrip_both_modes(tmp_path):
         assert decrypt_blob(keys.k_enc, base64.b64decode(body["blob_b64"]), file_id.encode()) == data
 
 
+def test_upload_progress_and_placements_report_nodes(tmp_path):
+    client, _pool, keys, _app = _setup(tmp_path)
+    erasure_id, _data = _upload(client, keys, "erasure")
+    progress = client.get(f"/v1/uploads/{erasure_id}/progress")
+    assert progress.status_code == 200
+    body = progress.json()
+    assert body["state"] == "complete"
+    assert body["required_units"] == 5
+    assert body["acks"] == 5
+    assert len(body["placements"]) == 5
+    assert all(p["stored"] for p in body["placements"])
+    assert {p["node_id"] for p in body["placements"]} == set(ZONES)
+
+    placements = client.get(f"/v1/files/{erasure_id}/placements")
+    assert placements.status_code == 200
+    assert placements.json()["placements"] == body["placements"]
+
+    replication_id, _data = _upload(client, keys, "replication")
+    replication = client.get(f"/v1/files/{replication_id}/placements").json()
+    assert replication["required_units"] == 3
+    assert replication["acks"] == 3
+    assert len(replication["placements"]) == 3
+
+
 def test_reads_survive_node_loss_and_repair_restores(tmp_path):
     client, pool, keys, _app = _setup(tmp_path)
     file_id, data = _upload(client, keys, "erasure")

@@ -41,19 +41,24 @@ class ErasureStrategy:
     def write_quorum(self) -> int:
         return self.k + 1
 
-    async def write(self, file_id: str, blob: bytes, nodes: list[NodeInfo], pool: NodePool) -> WriteResult:
+    async def write(self, file_id: str, blob: bytes, nodes: list[NodeInfo], pool: NodePool, progress=None) -> WriteResult:
         shards = erasure_codec.encode(blob, self.k, self.m)
         targets = nodes[: self.k + self.m]
         payloads = [pack_shard(file_id, i, self.k, self.m, len(blob), s) for i, s in enumerate(shards)]
-        results = await asyncio.gather(
-            *[pool.put(n, f"{file_id}.s{i}", p) for i, (n, p) in enumerate(zip(targets, payloads))],
-            return_exceptions=True,
-        )
-        placements, acks = [], 0
-        for i, (node, ok) in enumerate(zip(targets, results)):
-            good = ok is True
-            acks += int(good)
-            placements.append(Placement(file_id, i, node.node_id, "ok" if good else "missing", sha256_hex(payloads[i])))
+
+        async def put_one(i: int, node: NodeInfo, payload: bytes) -> Placement:
+            try:
+                result = await pool.put(node, f"{file_id}.s{i}", payload)
+                good = result is True
+            except Exception:
+                good = False
+            placement = Placement(file_id, i, node.node_id, "ok" if good else "missing", sha256_hex(payload))
+            if progress is not None:
+                progress(placement)
+            return placement
+
+        placements = await asyncio.gather(*[put_one(i, n, p) for i, (n, p) in enumerate(zip(targets, payloads))])
+        acks = sum(1 for p in placements if p.status == "ok")
         if acks < self.write_quorum():
             raise RuntimeError(f"write quorum not met: {acks}/{self.write_quorum()} acks")
         return WriteResult(placements, acks, "complete" if acks == len(targets) else "degraded")

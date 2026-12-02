@@ -5,11 +5,76 @@ const TEXT_EXTENSIONS = new Set([".txt", ".md", ".csv", ".log"]);
 let sessionToken = null;
 let keys = null;
 let currentUser = null;
+let knownNodes = [];
 
 const $ = (id) => document.getElementById(id);
 function setMessage(text) { $("message").textContent = text; }
 function setBusy(busy) {
   for (const id of ["registerBtn", "loginBtn", "uploadBtn", "searchBtn", "listBtn"]) $(id).disabled = busy;
+}
+function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+function sortedNodes() {
+  return [...knownNodes].sort((a, b) => String(a.node_id).localeCompare(String(b.node_id), undefined, { numeric: true }));
+}
+function nodeStatusText(status) {
+  if (status === "ok" || status === "stored") return "Stored";
+  if (status === "uploading") return "Uploading";
+  if (status === "missing" || status === "failed") return "Failed";
+  if (status === "not-used") return "Not used";
+  return "Waiting";
+}
+function renderNodeGrid(progress = null) {
+  const grid = $("nodeGrid");
+  if (!grid) return;
+  grid.innerHTML = "";
+  const targets = progress?.targets || progress?.placements || [];
+  const byNode = new Map(targets.map((t) => [t.node_id, t]));
+  const nodes = sortedNodes();
+  if (!nodes.length) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "Storage nodes will appear here after the system check.";
+    grid.appendChild(empty);
+    return;
+  }
+  for (const node of nodes) {
+    const target = byNode.get(node.node_id);
+    const status = target ? target.status : (progress && progress.state !== "preparing" ? "not-used" : "waiting");
+    const chip = document.createElement("div");
+    chip.className = `nodeChip ${status}`;
+    const dot = document.createElement("span");
+    dot.className = "nodeDot";
+    const text = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = node.node_id;
+    const detail = document.createElement("small");
+    detail.textContent = target ? `${target.unit_label || "Unit"} · ${node.zone || target.zone || ""} · ${nodeStatusText(status)}` : `${node.zone || ""} · ${nodeStatusText(status)}`;
+    text.append(title, detail);
+    chip.append(dot, text);
+    grid.appendChild(chip);
+  }
+}
+function renderUploadProgress(progress) {
+  const summary = $("uploadSummary");
+  if (!summary) return;
+  renderNodeGrid(progress);
+  if (!progress) {
+    summary.textContent = "Choose a file to see node indicators.";
+    return;
+  }
+  const stored = progress.acks ?? (progress.placements || []).filter((p) => p.stored || p.status === "ok").length;
+  const required = progress.required_units ?? (progress.targets || []).length;
+  if (progress.state === "complete") {
+    summary.textContent = `Uploaded to all required nodes (${stored}/${required} stored).`;
+  } else if (progress.state === "degraded") {
+    summary.textContent = `Uploaded with warning: ${stored}/${required} required units stored.`;
+  } else if (progress.state === "failed") {
+    summary.textContent = `Upload failed: ${progress.error || "not enough nodes stored the file"}.`;
+  } else if (progress.state === "preparing") {
+    summary.textContent = "Encrypting in your browser and sending to the coordinator...";
+  } else {
+    summary.textContent = `Uploading encrypted units to storage nodes... ${stored}/${required} stored.`;
+  }
 }
 function bytesToB64(bytes) {
   let binary = "";
@@ -131,12 +196,31 @@ async function upload() {
   const suffix = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
   const keywordText = TEXT_EXTENSIONS.has(suffix) ? dec.decode(data) : file.name;
   const tokens = await tokensForText(keywordText);
-  const result = await api("/v1/files", {
-    method: "POST",
-    headers: { "x-storage-mode": $("modeSelect").value },
-    body: JSON.stringify({ file_id: fileId, enc_name_b64: bytesToB64(encName), enc_meta_b64: bytesToB64(encMeta), tokens, blob_b64: bytesToB64(blob) }),
-  });
-  setMessage(`Uploaded ${file.name}\nFile ID: ${result.file_id}\nMode: ${result.mode}\nState: ${result.state}`);
+  await loadHealth();
+  renderUploadProgress({ state: "preparing", targets: [], placements: [], acks: 0, required_units: 0 });
+  let polling = true;
+  const pollProgress = (async () => {
+    while (polling) {
+      try {
+        const progress = await api(`/v1/uploads/${encodeURIComponent(fileId)}/progress`);
+        renderUploadProgress(progress);
+      } catch {}
+      await sleep(250);
+    }
+  })();
+  let result;
+  try {
+    result = await api("/v1/files", {
+      method: "POST",
+      headers: { "x-storage-mode": $("modeSelect").value },
+      body: JSON.stringify({ file_id: fileId, enc_name_b64: bytesToB64(encName), enc_meta_b64: bytesToB64(encMeta), tokens, blob_b64: bytesToB64(blob) }),
+    });
+  } finally {
+    polling = false;
+    await pollProgress;
+  }
+  renderUploadProgress(result);
+  setMessage(`Uploaded ${file.name}\nFile ID: ${result.file_id}\nMode: ${result.mode}\nState: ${result.state}\nStored units: ${result.acks}/${result.required_units}`);
   await listFiles();
 }
 async function decryptName(item) {
@@ -167,13 +251,16 @@ function renderFiles(items, title) {
     left.append(name, small);
     const actions = document.createElement("div");
     actions.className = "row";
+    const nodesBtn = document.createElement("button");
+    nodesBtn.textContent = "Nodes";
+    nodesBtn.onclick = () => run(() => showPlacements(item.file_id));
     const downloadBtn = document.createElement("button");
     downloadBtn.textContent = "Download";
     downloadBtn.onclick = () => run(() => downloadFile(item.file_id));
     const deleteBtn = document.createElement("button");
     deleteBtn.textContent = "Delete";
     deleteBtn.onclick = () => run(() => deleteFile(item.file_id));
-    actions.append(downloadBtn, deleteBtn);
+    actions.append(nodesBtn, downloadBtn, deleteBtn);
     row.append(left, actions);
     box.appendChild(row);
   }
@@ -193,6 +280,14 @@ async function search() {
   const token = await tokenForQuery($("searchInput").value);
   const items = await withNames(await api("/v1/search", { method: "POST", body: JSON.stringify({ token }) }));
   renderFiles(items, `${items.length} search result(s)`);
+}
+async function showPlacements(fileId) {
+  requireLogin();
+  await loadHealth();
+  const progress = await api(`/v1/files/${encodeURIComponent(fileId)}/placements`);
+  renderUploadProgress(progress);
+  const storedNodes = (progress.placements || []).filter((p) => p.stored).map((p) => `${p.unit_label} on ${p.node_id}`).join(", ");
+  setMessage(`Node placement for ${fileId}\nMode: ${progress.mode}\nState: ${progress.state}\nStored: ${storedNodes || "none"}`);
 }
 async function downloadFile(fileId) {
   requireLogin();
@@ -217,8 +312,10 @@ async function deleteFile(fileId) {
 async function loadHealth() {
   try {
     const health = await api("/admin/health");
-    const up = health.nodes.filter((n) => n.status === "up").length;
-    $("systemStatus").textContent = `System up · ${up}/${health.nodes.length} storage nodes up`;
+    knownNodes = health.nodes || [];
+    const up = knownNodes.filter((n) => n.status === "up").length;
+    $("systemStatus").textContent = `System up · ${up}/${knownNodes.length} storage nodes up`;
+    renderNodeGrid();
   } catch (err) {
     $("systemStatus").textContent = `System check failed: ${err.message}`;
   }

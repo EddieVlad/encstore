@@ -22,18 +22,23 @@ class ReplicationStrategy:
     def write_quorum(self) -> int:
         return self.w
 
-    async def write(self, file_id: str, blob: bytes, nodes: list[NodeInfo], pool: NodePool) -> WriteResult:
+    async def write(self, file_id: str, blob: bytes, nodes: list[NodeInfo], pool: NodePool, progress=None) -> WriteResult:
         checksum = sha256_hex(blob)
         targets = nodes[: self.r]
-        results = await asyncio.gather(
-            *[pool.put(n, f"{file_id}.r{i}", blob) for i, n in enumerate(targets)],
-            return_exceptions=True,
-        )
-        placements, acks = [], 0
-        for i, (node, ok) in enumerate(zip(targets, results)):
-            good = ok is True
-            acks += int(good)
-            placements.append(Placement(file_id, i, node.node_id, "ok" if good else "missing", checksum))
+
+        async def put_one(i: int, node: NodeInfo) -> Placement:
+            try:
+                result = await pool.put(node, f"{file_id}.r{i}", blob)
+                good = result is True
+            except Exception:
+                good = False
+            placement = Placement(file_id, i, node.node_id, "ok" if good else "missing", checksum)
+            if progress is not None:
+                progress(placement)
+            return placement
+
+        placements = await asyncio.gather(*[put_one(i, n) for i, n in enumerate(targets)])
+        acks = sum(1 for p in placements if p.status == "ok")
         if acks < self.w:
             raise RuntimeError(f"write quorum not met: {acks}/{self.w} acks")
         return WriteResult(placements, acks, "complete" if acks == self.r else "degraded")
