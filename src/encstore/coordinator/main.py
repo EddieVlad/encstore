@@ -112,6 +112,31 @@ def create_app(database_url: str | None = None, pool=None) -> FastAPI:
             "placements": placements,
         }
 
+    def b64_preview(data: bytes, chars: int = 72) -> str:
+        return base64.b64encode(data).decode()[:chars]
+
+    def admin_file_payload(f: dict, nodes: dict[str, NodeInfo]) -> dict:
+        placements = [placement_payload(p, f["mode"], nodes) for p in db.get_placements(f["file_id"])]
+        placements.sort(key=lambda p: p["unit_idx"])
+        tokens = db.tokens_for_file(f["file_id"])
+        created_at = f.get("created_at")
+        return {
+            "file_id": f["file_id"],
+            "owner_id": f["owner_id"],
+            "mode": f["mode"],
+            "state": f["state"],
+            "size_cipher": f["size_cipher"],
+            "checksum_prefix": f["checksum_cipher"][:16],
+            "created_at": created_at.isoformat() if hasattr(created_at, "isoformat") else str(created_at or ""),
+            "token_count": len(tokens),
+            "token_prefixes": [t[:12] for t in tokens[:6]],
+            "enc_name_preview": b64_preview(f["enc_name"]),
+            "enc_meta_preview": b64_preview(f["enc_meta"]),
+            "stored_units": sum(1 for p in placements if p["stored"]),
+            "required_units": len(placements),
+            "placements": placements,
+        }
+
     @app.post("/v1/auth/register")
     async def register(body: RegisterIn):
         if db.get_user(body.user_id):
@@ -263,6 +288,90 @@ def create_app(database_url: str | None = None, pool=None) -> FastAPI:
             {"file_id": f["file_id"], "enc_name_b64": base64.b64encode(f["enc_name"]).decode(), "enc_meta_b64": base64.b64encode(f["enc_meta"]).decode()}
             for f in db.search(user_id, body.token)
         ]
+
+    @app.get("/admin/ui")
+    async def admin_ui():
+        return RedirectResponse("/ui/admin.html")
+
+    @app.get("/admin/dashboard")
+    async def admin_dashboard():
+        nodes = nodes_by_id(db)
+        files = [admin_file_payload(f, nodes) for f in db.all_files()]
+        files.sort(key=lambda f: f["created_at"], reverse=True)
+        units_by_node: dict[str, int] = {}
+        for f in files:
+            for p in f["placements"]:
+                if p["stored"]:
+                    units_by_node[p["node_id"]] = units_by_node.get(p["node_id"], 0) + 1
+        node_rows = []
+        for row in sorted(db.list_nodes(), key=lambda n: n["node_id"]):
+            node = nodes.get(row["node_id"])
+            health = await node_pool.health(node) if node is not None and hasattr(node_pool, "health") else None
+            node_rows.append({
+                "node_id": row["node_id"],
+                "zone": row["zone"],
+                "registered_status": row["status"],
+                "live_status": "up" if health else "unreachable",
+                "used_bytes": health.get("used_bytes") if health else None,
+                "stored_units": units_by_node.get(row["node_id"], 0),
+            })
+        return {
+            "summary": {
+                "nodes_registered": len(node_rows),
+                "nodes_live": sum(1 for n in node_rows if n["live_status"] == "up"),
+                "files": len(files),
+                "complete_files": sum(1 for f in files if f["state"] == "complete"),
+                "degraded_files": sum(1 for f in files if f["state"] != "complete"),
+                "ciphertext_bytes": sum(f["size_cipher"] for f in files),
+            },
+            "nodes": node_rows,
+            "files": files,
+            "note": "Coordinator view shows ciphertext metadata, keyword tokens, checksums, and placements. It has no decryption keys and does not decrypt files.",
+        }
+
+    @app.get("/admin/files/{file_id}/ciphertext-preview")
+    async def admin_ciphertext_preview(file_id: str):
+        f = db.get_file(file_id)
+        if not f:
+            raise HTTPException(404, "file not found")
+        nodes = nodes_by_id(db)
+        placements = sorted(db.get_placements(file_id), key=lambda p: p.unit_idx)
+        chosen = None
+        data = None
+        unit_key = ""
+        for p in placements:
+            node = nodes.get(p.node_id)
+            if p.status != "ok" or node is None:
+                continue
+            suffix = "s" if f["mode"] == "erasure" else "r"
+            unit_key = f"{file_id}.{suffix}{p.unit_idx}"
+            data = await node_pool.get(node, unit_key)
+            if data is not None:
+                chosen = p
+                break
+        if chosen is None or data is None:
+            raise HTTPException(503, "no stored ciphertext unit is reachable")
+        tokens = db.tokens_for_file(file_id)
+        return {
+            "file_id": file_id,
+            "owner_id": f["owner_id"],
+            "mode": f["mode"],
+            "state": f["state"],
+            "size_cipher": f["size_cipher"],
+            "checksum_prefix": f["checksum_cipher"][:16],
+            "enc_name_preview": b64_preview(f["enc_name"]),
+            "enc_meta_preview": b64_preview(f["enc_meta"]),
+            "token_count": len(tokens),
+            "token_prefixes": [t[:12] for t in tokens[:6]],
+            "unit": placement_payload(chosen, f["mode"], nodes),
+            "unit_key": unit_key,
+            "unit_size": len(data),
+            "unit_checksum": sha256_hex(data),
+            "hex_preview": data[:64].hex(),
+            "base64_preview": base64.b64encode(data[:96]).decode(),
+            "placements": [placement_payload(p, f["mode"], nodes) for p in placements],
+            "note": "Preview is from a stored ciphertext unit. The coordinator does not have the user decryption key.",
+        }
 
     @app.get("/admin/nodes")
     async def admin_nodes():

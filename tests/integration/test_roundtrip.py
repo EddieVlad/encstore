@@ -81,6 +81,31 @@ def test_upload_progress_and_placements_report_nodes(tmp_path):
     assert len(replication["placements"]) == 3
 
 
+def test_admin_dashboard_and_ciphertext_preview_show_no_plaintext(tmp_path):
+    client, _pool, keys, _app = _setup(tmp_path)
+    file_id, data = _upload(client, keys, "erasure")
+
+    dashboard = client.get("/admin/dashboard")
+    assert dashboard.status_code == 200
+    body = dashboard.json()
+    assert body["summary"]["files"] == 1
+    assert body["summary"]["nodes_live"] == 5
+    assert body["files"][0]["file_id"] == file_id
+    assert body["files"][0]["token_count"] > 0
+    assert "notes.txt" not in str(body)
+    assert "failure injection" not in str(body)
+
+    preview = client.get(f"/admin/files/{file_id}/ciphertext-preview")
+    assert preview.status_code == 200
+    preview_body = preview.json()
+    assert preview_body["unit"]["stored"] is True
+    assert preview_body["unit_size"] > 0
+    assert preview_body["hex_preview"]
+    assert "notes.txt" not in str(preview_body)
+    assert "failure injection" not in str(preview_body)
+    assert data.decode() not in str(preview_body)
+
+
 def test_reads_survive_node_loss_and_repair_restores(tmp_path):
     client, pool, keys, _app = _setup(tmp_path)
     file_id, data = _upload(client, keys, "erasure")

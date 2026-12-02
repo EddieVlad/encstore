@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EncStore Coordinator View</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Coordinator-side demo view</p>
+        <h1>Coordinator View</h1>
+        <p>This page shows what the server side can see: ciphertext metadata, keyword tokens, checksums, and storage-node placements. It does not decrypt files.</p>
+      </div>
+      <div>
+        <div class="status" id="adminStatus">Loading coordinator data...</div>
+        <p class="hint"><a class="adminLink" href="index.html">Back to user frontend</a></p>
+      </div>
+    </header>
+
+    <section class="adminSummary" id="summaryGrid"></section>
+
+    <section class="card">
+      <div class="uploadProgressHeader">
+        <strong>Storage nodes</strong>
+        <button id="refreshBtn">Refresh</button>
+      </div>
+      <div class="nodeGrid" id="adminNodeGrid"></div>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <h2>Uploaded files seen by coordinator</h2>
+        <p class="hint">File names and contents are encrypted, so this list uses file IDs and encrypted previews only.</p>
+        <div id="adminFiles" class="results"></div>
+      </div>
+
+      <div class="card">
+        <h2>Ciphertext proof</h2>
+        <p class="hint">Select a file to inspect one stored ciphertext unit from a storage node.</p>
+        <div id="detailPanel" class="proofBox">No file selected yet.</div>
+      </div>
+    </section>
+  </main>
+  <script src="admin.js"></script>
+</body>
+</html>

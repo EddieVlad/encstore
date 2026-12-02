@@ -142,6 +142,11 @@ class DB:
             ).mappings()
             return [dict(r) for r in rows]
 
+    def tokens_for_file(self, file_id):
+        with self.engine.connect() as c:
+            rows = c.execute(select(index_entries.c.token).where(index_entries.c.file_id == file_id)).scalars()
+            return list(rows)
+
     def save_placements(self, placements):
         with self.engine.begin() as c:
             for p in placements:

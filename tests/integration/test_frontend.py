@@ -25,3 +25,13 @@ def test_frontend_is_served(tmp_path):
     assert "renderUploadProgress" in script.text
     assert "/progress" in script.text
     assert "Uploaded to all required nodes" in script.text
+
+    admin_page = client.get("/ui/admin.html")
+    assert admin_page.status_code == 200
+    assert "Coordinator View" in admin_page.text
+    assert "Ciphertext proof" in admin_page.text
+
+    admin_script = client.get("/ui/admin.js")
+    assert admin_script.status_code == 200
+    assert "/admin/dashboard" in admin_script.text
+    assert "ciphertext-preview" in admin_script.text
