@@ -14,7 +14,7 @@ def test_frontend_is_served(tmp_path):
 
     page = client.get("/ui/")
     assert page.status_code == 200
-    assert "EncStore" in page.text
+    assert "Crypto Drive" in page.text
     assert "Encrypt and upload" in page.text
     assert "Storage node upload" in page.text
 
