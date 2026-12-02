@@ -1,8 +1,8 @@
 const $ = (id) => document.getElementById(id);
 let selectedFileId = null;
 
-async function api(path) {
-  const response = await fetch(path);
+async function api(path, options = {}) {
+  const response = await fetch(path, options);
   if (!response.ok) {
     let detail = response.statusText;
     try { detail = (await response.json()).detail || detail; } catch {}
@@ -41,6 +41,19 @@ function renderSummary(summary) {
     card.append(small, strong);
     box.appendChild(card);
   }
+}
+
+function renderAutoRepair(autoRepair) {
+  const status = $("autoRepairStatus");
+  if (!autoRepair) {
+    status.textContent = "Auto repair status unavailable.";
+    return;
+  }
+  const last = autoRepair.last_result;
+  const lastText = last ? `last run repaired ${last.units_repaired} unit(s)` : "waiting for first run";
+  status.textContent = autoRepair.enabled
+    ? `Auto repair: on, checks every ${autoRepair.interval_s}s · ${lastText}`
+    : "Auto repair: off";
 }
 
 function renderNodes(nodes) {
@@ -146,6 +159,7 @@ async function loadDashboard() {
   const data = await api("/admin/dashboard");
   $("adminStatus").textContent = `Coordinator up · ${data.summary.nodes_live}/${data.summary.nodes_registered} live nodes · ${data.summary.files} file(s)`;
   renderSummary(data.summary);
+  renderAutoRepair(data.auto_repair);
   renderNodes(data.nodes);
   renderFiles(data.files);
   if (selectedFileId && data.files.some((f) => f.file_id === selectedFileId)) {
@@ -154,5 +168,14 @@ async function loadDashboard() {
 }
 
 $("refreshBtn").onclick = () => loadDashboard().catch((err) => { $("adminStatus").textContent = `Error: ${err.message}`; });
+$("repairBtn").onclick = async () => {
+  $("autoRepairStatus").textContent = "Repair running...";
+  try {
+    await api("/admin/repair/run", { method: "POST" });
+    await loadDashboard();
+  } catch (err) {
+    $("adminStatus").textContent = `Error: ${err.message}`;
+  }
+};
 loadDashboard().catch((err) => { $("adminStatus").textContent = `Error: ${err.message}`; });
 setInterval(() => loadDashboard().catch(() => {}), 5000);

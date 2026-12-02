@@ -30,8 +30,12 @@ def test_frontend_is_served(tmp_path):
     assert admin_page.status_code == 200
     assert "Coordinator View" in admin_page.text
     assert "Ciphertext proof" in admin_page.text
+    assert "Run repair now" in admin_page.text
+    assert "Auto repair status" in admin_page.text
 
     admin_script = client.get("/ui/admin.js")
     assert admin_script.status_code == 200
     assert "/admin/dashboard" in admin_script.text
     assert "ciphertext-preview" in admin_script.text
+    assert "renderAutoRepair" in admin_script.text
+    assert "/admin/repair/run" in admin_script.text

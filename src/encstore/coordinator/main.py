@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import os
 import secrets
+import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -53,14 +56,64 @@ def _auth_hash(server_salt: bytes, auth_key: bytes) -> str:
     return hashlib.sha256(server_salt + auth_key).hexdigest()
 
 
-def create_app(database_url: str | None = None, pool=None) -> FastAPI:
+def create_app(
+    database_url: str | None = None,
+    pool=None,
+    auto_repair_enabled: bool | None = None,
+    auto_repair_interval_s: float | None = None,
+) -> FastAPI:
     settings = Settings()
     db = DB(database_url or settings.database_url)
     node_pool = pool or HttpNodePool(settings.node_timeout_s)
     sessions: dict[str, str] = {}
     upload_progress: dict[str, dict] = {}
-    app = FastAPI(title="encstore-coordinator")
+    repair_lock = asyncio.Lock()
+    auto_repair_state = {
+        "enabled": settings.auto_repair_enabled if auto_repair_enabled is None else auto_repair_enabled,
+        "interval_s": settings.repair_interval_s if auto_repair_interval_s is None else auto_repair_interval_s,
+        "runs": 0,
+        "last_result": None,
+        "last_error": None,
+        "last_run_at": None,
+    }
+
+    async def run_repair_once(trigger: str = "manual") -> dict:
+        async with repair_lock:
+            result = await repair_all(db, node_pool, trigger=trigger)
+            auto_repair_state["runs"] += 1
+            auto_repair_state["last_result"] = result
+            auto_repair_state["last_error"] = None
+            auto_repair_state["last_run_at"] = time.time()
+            return result
+
+    async def auto_repair_loop() -> None:
+        while True:
+            await asyncio.sleep(auto_repair_state["interval_s"])
+            try:
+                await run_repair_once(trigger="auto")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # keep the demo coordinator alive if one repair pass fails
+                auto_repair_state["last_error"] = str(exc)
+                auto_repair_state["last_run_at"] = time.time()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        task = asyncio.create_task(auto_repair_loop()) if auto_repair_state["enabled"] else None
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+    app = FastAPI(title="encstore-coordinator", lifespan=lifespan)
     app.state.db, app.state.pool = db, node_pool
+    app.state.auto_repair = auto_repair_state
+    app.state.run_repair_once = run_repair_once
 
     @app.get("/")
     async def root():
@@ -326,6 +379,13 @@ def create_app(database_url: str | None = None, pool=None) -> FastAPI:
             },
             "nodes": node_rows,
             "files": files,
+            "auto_repair": {
+                "enabled": auto_repair_state["enabled"],
+                "interval_s": auto_repair_state["interval_s"],
+                "runs": auto_repair_state["runs"],
+                "last_result": auto_repair_state["last_result"],
+                "last_error": auto_repair_state["last_error"],
+            },
             "note": "Coordinator view shows ciphertext metadata, keyword tokens, checksums, and placements. It has no decryption keys and does not decrypt files.",
         }
 
@@ -393,7 +453,7 @@ def create_app(database_url: str | None = None, pool=None) -> FastAPI:
 
     @app.post("/admin/repair/run")
     async def run_repair():
-        return await repair_all(db, node_pool, trigger="manual")
+        return await run_repair_once(trigger="manual")
 
     @app.get("/admin/health")
     async def health():

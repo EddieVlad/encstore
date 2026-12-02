@@ -1,4 +1,5 @@
 import base64
+import time
 
 from fastapi.testclient import TestClient
 
@@ -90,6 +91,7 @@ def test_admin_dashboard_and_ciphertext_preview_show_no_plaintext(tmp_path):
     body = dashboard.json()
     assert body["summary"]["files"] == 1
     assert body["summary"]["nodes_live"] == 5
+    assert body["auto_repair"]["enabled"] is True
     assert body["files"][0]["file_id"] == file_id
     assert body["files"][0]["token_count"] > 0
     assert "notes.txt" not in str(body)
@@ -126,3 +128,42 @@ def test_repair_run_detects_down_node_and_restores_replication(tmp_path):
     body = client.get(f"/v1/files/{file_id}")
     assert body.status_code == 200
     assert decrypt_blob(keys.k_enc, base64.b64decode(body.json()["blob_b64"]), file_id.encode()) == data
+
+
+def test_auto_repair_restores_replication_without_manual_call(tmp_path):
+    pool = FakeNodePool()
+    app = create_app(
+        f"sqlite:///{tmp_path}/auto.db",
+        pool=pool,
+        auto_repair_enabled=True,
+        auto_repair_interval_s=0.05,
+    )
+    with TestClient(app) as client:
+        for nid, zone in ZONES.items():
+            assert client.post("/admin/nodes", json={"node_id": nid, "url": f"http://{nid}:8001", "zone": zone}).status_code == 200
+        keys = derive_keys("pw", b"0123456789abcdef", iterations=1000)
+        assert client.post("/v1/auth/register", json={
+            "user_id": "alice", "kdf_salt_b64": _b64(b"0123456789abcdef"), "kdf_iters": 1000, "auth_key_b64": _b64(keys.k_auth)}).status_code == 200
+        token = client.post("/v1/auth/login", json={"user_id": "alice", "auth_key_b64": _b64(keys.k_auth)}).json()["session_token"]
+        client.headers["Authorization"] = f"Bearer {token}"
+
+        file_id, data = _upload(client, keys, "replication")
+        placements = app.state.db.get_placements(file_id)
+        down = {placements[0].node_id, placements[1].node_id}
+        pool.down = down
+
+        repaired = False
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            dashboard = client.get("/admin/dashboard").json()
+            current = dashboard["files"][0]["placements"]
+            last = dashboard["auto_repair"]["last_result"] or {}
+            if last.get("units_repaired", 0) >= 2 and all(p["stored"] and p["node_id"] not in down for p in current):
+                repaired = True
+                break
+            time.sleep(0.05)
+
+        assert repaired
+        body = client.get(f"/v1/files/{file_id}")
+        assert body.status_code == 200
+        assert decrypt_blob(keys.k_enc, base64.b64decode(body.json()["blob_b64"]), file_id.encode()) == data

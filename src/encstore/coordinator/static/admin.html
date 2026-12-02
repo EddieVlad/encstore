@@ -25,8 +25,12 @@
     <section class="card">
       <div class="uploadProgressHeader">
         <strong>Storage nodes</strong>
-        <button id="refreshBtn">Refresh</button>
+        <div>
+          <button id="repairBtn">Run repair now</button>
+          <button id="refreshBtn">Refresh</button>
+        </div>
       </div>
+      <p class="hint" id="autoRepairStatus">Auto repair status loading...</p>
       <div class="nodeGrid" id="adminNodeGrid"></div>
     </section>
 
